@@ -138,4 +138,4 @@ python scripts/tracer_bullet.py "turn on the living room lights"
 
 ---
 
-*Griha · Apache 2.0 · github.com/kannanokannan/Griha*
+*Griha · Apache 2.0 · github.com/context-stack-org/Griha*

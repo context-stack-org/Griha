@@ -7,9 +7,9 @@ Read this before touching any file in this repo.
 
 ## Canonical Reference
 
-Before introducing any new term: check https://github.com/kannanokannan/context-stack/blob/main/GLOSSARY.md
+Before introducing any new term: check https://github.com/context-stack-org/context-stack/blob/main/GLOSSARY.md
 
-Before making any cross-project decision: check https://github.com/kannanokannan/context-stack/blob/main/DECISIONS.md
+Before making any cross-project decision: check https://github.com/context-stack-org/context-stack/blob/main/DECISIONS.md
 
 Terminology defined in GLOSSARY.md overrides any local usage in this repo.
 
@@ -25,7 +25,7 @@ Griha is a reference implementation: a worked example for home and edge. It appl
 
 ContextOps and ContextBoundary are the specification layer. contextboundary-gw, Sthala and Griha are reference implementations that apply it.
 
-The composition is defined once, in COMPOSITION.md: https://github.com/kannanokannan/context-stack/blob/main/COMPOSITION.md
+The composition is defined once, in COMPOSITION.md: https://github.com/context-stack-org/context-stack/blob/main/COMPOSITION.md
 
 Status: proof of concept. Apache 2.0.
 

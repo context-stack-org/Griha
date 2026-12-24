@@ -12,7 +12,7 @@ Modern AI systems let interpretation, decision-making, and execution share one t
 
 This project is part of the context-stack, which separates interpretation from authority: intelligence proposes, governance validates, execution authorizes. Intelligence can suggest anything. Authority stays deterministic.
 
-Full doctrine: https://github.com/kannanokannan/context-stack
+Full doctrine: https://github.com/context-stack-org/context-stack
 
 ---
 
@@ -104,6 +104,6 @@ Python · NATS · LiteLLM · Pydantic · FastAPI · Home Assistant · WireGuard 
 
 ## Part of the Stack
 
-ContextOps and ContextBoundary are the specification layer. contextboundary-gw, Sthala and Griha are reference implementations that apply it. The composition is defined once, in [COMPOSITION.md](https://github.com/kannanokannan/context-stack/blob/main/COMPOSITION.md).
+ContextOps and ContextBoundary are the specification layer. contextboundary-gw, Sthala and Griha are reference implementations that apply it. The composition is defined once, in [COMPOSITION.md](https://github.com/context-stack-org/context-stack/blob/main/COMPOSITION.md).
 
 Griha is a reference implementation: a worked example that applies ContextOps and ContextBoundary, and Sthala's narrate/compute constraint. It demonstrates deterministic boundaries in a concrete home workflow; canonical stack doctrine lives in the Context Stack repos.

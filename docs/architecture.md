@@ -6,9 +6,9 @@ Griha is a policy-bounded AI execution system for home and edge environments. It
 
 | Principle | Source | What it gives Griha |
 |-----------|--------|-------------------|
-| Context governance | [ContextOps](https://github.com/kannanokannan/ContextOps) | How intent is captured, validated, and supplied to the execution pipeline |
-| Egress control | [ContextBoundary](https://github.com/kannanokannan/ContextBoundary) | Where data from home devices is permitted to flow and under what conditions |
-| Narrate/compute split | [Sthala](https://github.com/kannanokannan/Sthala) | LLMs interpret intent only — deterministic code owns all device execution |
+| Context governance | [ContextOps](https://github.com/context-stack-org/ContextOps) | How intent is captured, validated, and supplied to the execution pipeline |
+| Egress control | [ContextBoundary](https://github.com/context-stack-org/ContextBoundary) | Where data from home devices is permitted to flow and under what conditions |
+| Narrate/compute split | [Sthala](https://github.com/context-stack-org/Sthala) | LLMs interpret intent only — deterministic code owns all device execution |
 
 ---
 
@@ -79,4 +79,4 @@ User Input
 
 Proof of concept. Core pipeline functional. Docs in progress.
 
-Governance principles inherited from the [kannanokannan](https://github.com/kannanokannan) open-source stack. Apache 2.0.
+Governance principles inherited from the [Context Stack](https://github.com/context-stack-org) open-source stack. Apache 2.0.
