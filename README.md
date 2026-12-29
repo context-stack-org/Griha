@@ -1,5 +1,7 @@
 # Griha
 
+Current status: Home Assistant proof of concept, with no tagged release. Official home: https://github.com/context-stack-org. Latest versions of all parts: https://context-stack.org/llms.txt
+
 **A governed Home Assistant proof-of-concept that won't accidentally unlock your front door.**
 
 Most AI-assisted smart home setups hand an LLM direct access to your devices and hope for the best. Griha doesn't. The LLM extracts intent. Deterministic Python verifies policy and state. Adapters execute approved actions. Always.
