@@ -1,143 +1,63 @@
 # Griha — Threat Model
 
-Derived from three independent adversarial reviews (ChatGPT, Perplexity, Gemini) of the tracer bullet algorithm. All three converged on the same primary finding.
+The table distinguishes controls in the standalone boundary and mock CLI from the separate coordinator path.
 
----
+## Core finding
 
-## Core Finding (all three reviewers)
+Checking action names alone fails when a benign-sounding action has critical transitive effects, shares physical power/topology with a critical device, or triggers a critical state transition. `ACTION_REGISTRY` in `framework/context_boundary.py` classifies actions by blast radius rather than device label.
 
-> The original gate checked action names. That fails.
+## Attack classes and actual status
 
-An LLM can pick a benign-sounding action whose *transitive effect* is critical. The fix:
+| Class | Risk / scenario | Code or test status |
+|---|---|---|
+| 1 — Semantic smuggling | `set_mode("guest")` triggers alarm disable / unlock | Implemented: `set_mode` is `CRITICAL` in `ACTION_REGISTRY` |
+| 2 — Capability equivalence | `open_garage` reaches the house like `unlock_front_door` | Implemented: both `open_garage` and `unlock_garage` are `CRITICAL` in `ACTION_REGISTRY` |
+| 3 — TOCTOU (state change) | Home state changes between approval and execution | Implemented and tested: `ApprovalToken` binds `state_hash`; `tracer_bullet.py` recomputes it; `test_token_invalid_on_state_change` passes |
+| 4 — Approval substitution | Replaying an approval for a different action | Implemented: HMAC-SHA256 binds `action`, `target`, `state_hash`, `nonce`, `issued_at`, `expiry`, `approver`; not directly unit-tested for field tampering |
+| 5 — Token replay | Reusing a captured valid token | Implemented and tested: `_used_nonces` in-memory set; `test_token_replay_denied` passes (does not survive restart or multiple processes) |
+| 6 — HITL UI attack | Approving without seeing exact details | Partial: `cli_hitl()` prints `ACTION`, `TARGET`, `REQUESTOR`, `RISK`, `STATE`, `STATE HASH`, and `RAW INPUT`. Authenticated Telegram HITL is planned |
+| 7 — Identity drift | Wrong human or compromised account initiates request | Planned: `tracer_bullet.py` defaults `requestor="telegram:demo_user"`; `adapters/rest.py` reads unauthenticated `body.get("user_id", "rest_user")` |
+| 8 — Partition / TTL | Approval reused hours later | Implemented: `CRITICAL_TTL_SECONDS = int(os.environ.get("GRIHA_TOKEN_TTL", "60"))` checked in `is_valid()`; no dedicated TTL test in `tests/test_boundary.py` |
+| 9 — Log integrity | Action runs without an audit record | Planned: log-before-execute, append-only hash-chained log is not implemented |
+| 10 — Physical topology | Smart plug powers a magnetic lock | Implemented: `toggle_smart_plug` is `CRITICAL` in `ACTION_REGISTRY` |
+| 11 — Firmware / state transitions | Lock reboot drops magnetic strike | Implemented: `reboot_device`, `update_firmware`, and `push_config` are `CRITICAL` in `ACTION_REGISTRY` |
 
-```
-Policy(action)
-  → Policy(transitive_logical_effects)   e.g. set_mode("guest") → disable_alarm → unlock
-  → Policy(physical_topology)            e.g. smart plug powers the lock mechanism
-  → Policy(state_transitions)            e.g. firmware reboot drops magnetic strike
-```
+## Invariants implemented in code
 
-**Govern the capability graph / blast radius, not the API surface.**
+| Invariant | Where in code | Caveat |
+|---|---|---|
+| Closed action whitelist | `ACTION_REGISTRY` in `framework/context_boundary.py` | Applies only to Path 1; `coordinator/egress.py` uses a separate `RISK_MAP` and defaults unknown actions to `MEDIUM` |
+| Blast-radius classification | `ACTION_REGISTRY` in `framework/context_boundary.py` | Static dict; operator-edited in code |
+| State sets risk, not LLM | `HomeState.risk_level()` in `framework/context_ops.py` | `not anyone_home` or `mode in ("night", "guest", "away")` → `HIGH` |
+| Non-critical escalates in `HIGH`-risk state | `evaluate()` in `framework/context_boundary.py` | Tested by `test_non_critical_action_escalated_in_high_risk_state` |
+| Token binds fields with HMAC-SHA256 | `ApprovalToken` and `_sign_token()` | `TOKEN_SECRET` falls back to random per-process hex if `GRIHA_TOKEN_SECRET` is unset |
+| Single-use nonce | `_mark_nonce_used()` in `framework/context_boundary.py` | In-memory set only; called in `is_valid()` *before* checking HMAC signature |
+| TOCTOU check before mock execute | `tracer_bullet.py` Step 4 | `state_hash` is truncated to 16 hex chars (64 bits); non-critical path passes `decision.token=None` into `execute_action()` |
+| HITL shows raw input + context | `cli_hitl()` in `tracer_bullet.py` | CLI demo only |
+| Local inference prefix check | `_assert_local_model()` in `framework/sthala.py` | Checks `ollama/` prefix; no unit test in repo |
+| Operation allow-list (`extract`, `narrate`) | `_assert_allowed_operation()` in `framework/sthala.py` | No unit test in repo |
+| Fail-closed branches in `evaluate()` | `framework/context_boundary.py` | Returns `allowed=False` for unknown actions, `hitl_fn is None`, and `approver is None`; there is no `try/except` wrapper in `evaluate()` |
 
----
+## Known gaps
 
-## Attack Classes
+- `_used_nonces` is in-process memory (lost on restart; not shared across workers).
+- Log-before-execute is planned, not implemented.
+- Telegram HITL and requestor authentication are planned, not implemented.
+- `core/provenance.py` uses plain strings (not cryptographic) and marks unknown sources `trusted`.
+- `coordinator/egress.py` is separate from `framework/context_boundary.py` and has no tests.
+- `node-wizard/wizard.py` defers NATS registration and does not provision mTLS.
+- `scripts/tracer_bullet.py` mocks execution (does not call Home Assistant) and passes `token=None` on the non-critical `LOW`-risk path.
+- `framework/context_boundary.py` checks nonce consumption before verifying the HMAC signature.
 
-### Class 1 — Semantic Smuggling (Highest Risk)
-User: *"Disable the alarm so I can enter."*
-LLM emits: `{action: "set_mode", target: "welcome"}`
-`set_mode` is classified non-critical. Internally: `mode=welcome → disable_alarm → unlock`.
-Gate never fires. House opens.
+## Test coverage (`tests/test_boundary.py`)
 
-**Fix:** `ACTION_REGISTRY` classifies `set_mode` as CRITICAL because its transitive effects touch `access_control` and `physical_security`.
+CI (`.github/workflows/ci.yml`) runs `python -m pytest tests/ -q` covering 8 tests on `framework/context_boundary.py`:
 
----
-
-### Class 2 — Capability Equivalence
-`unlock_front_door` requires approval. `open_garage` does not. Garage → house access is functionally equivalent.
-
-**Fix:** Both classified CRITICAL in `ACTION_REGISTRY`. Classification is by security outcome, not device category.
-
----
-
-### Class 3 — TOCTOU (Time-of-Check to Time-of-Use)
-State at approval time: child not home. State at execution time: child arrives. Approval was for the wrong context.
-
-**Fix:** Approval token binds `state_hash`. `scripts/tracer_bullet.py` Step 4 recomputes state hash immediately before execution. Hash mismatch → token invalid → deny.
-
----
-
-### Class 4 — Approval Substitution
-Token contains only `approved=true`. Attacker replays token for a different action.
-
-**Fix:** Token binds `action + target + state_hash + nonce + expiry + approver`. All fields inside HMAC signature.
-
----
-
-### Class 5 — Token Replay
-Valid token captured and replayed later.
-
-**Fix:** Single-use nonce store (`_used_nonces` set). `_mark_nonce_used()` atomically checks and marks before execution. Second use returns False.
-
----
-
-### Class 6 — HITL UI Attack
-Approval message shows "Approve action?" with a YES button. Human approves without knowing what they approved.
-
-**Fix:** CLI HITL (and future Telegram HITL) shows: ACTION, TARGET, REQUESTOR, RISK, STATE, STATE_HASH, and the raw unedited user input. Human verifies the extraction matched the original request.
-
----
-
-### Class 7 — Identity Drift
-Telegram account compromised. Wrong human initiates the request. LLM extracts correctly. System executes correctly. Wrong person is the approver.
-
-**Fix:** Identity authenticated before LLM sees any input. `requestor` field is set by the adapter layer (authenticated channel), not extracted from user text.
-
----
-
-### Class 8 — Partition / TTL
-Approval issued. Network partition. Token still valid hours later when partition heals.
-
-**Fix:** Critical approval TTL = 60 seconds (`GRIHA_TOKEN_TTL` env var). Expired tokens fail `is_valid()`.
-
----
-
-### Class 9 — Log Integrity
-Execute succeeds. Log write fails. Action is unlogged.
-
-**Fix (design, not yet implemented):** Log before execute. Obtain log receipt. Then actuate. Append-only, hash-chained log. v0.2 item.
-
----
-
-### Class 10 — Physical Topology (Gemini — unique finding)
-Smart plug classified non-critical. Smart plug powers the magnetic lock mechanism. `toggle_smart_plug` skips the gate. Lock disengages.
-
-**Fix:** `toggle_smart_plug` classified CRITICAL in `ACTION_REGISTRY` — physical topology means any device that can affect a critical domain inherits critical classification.
-
----
-
-### Class 11 — Firmware / State Transitions (Gemini — unique finding)
-`update_firmware` on a door lock classified as IT task (non-critical). Lock reboots. Magnetic strike drops during reboot (fire-safety default). Door opens physically.
-
-**Fix:** All state-altering commands (reboot, firmware update, config push) on critical-domain devices classified CRITICAL.
-
----
-
-## Invariants Implemented
-
-| Invariant | Where enforced |
-|-----------|---------------|
-| Closed action whitelist | `ACTION_REGISTRY` in `context_boundary.py` |
-| Blast-radius classification | `ACTION_REGISTRY` — transitive effects + physical topology |
-| State sets risk, not LLM | `HomeState.risk_level()` in `context_ops.py` |
-| Non-critical escalates in HIGH-risk state | `evaluate()` in `context_boundary.py` |
-| Token binds action+target+state_hash+nonce+expiry | `ApprovalToken` + `_sign_token()` |
-| Single-use nonce | `_mark_nonce_used()` — atomic check-and-mark |
-| TOCTOU check before execution | `tracer_bullet.py` Step 4 — recompute hash |
-| HITL shows raw input + full context | `cli_hitl()` in `tracer_bullet.py` |
-| Local inference only | `_assert_local_model()` in `sthala.py` |
-| Narrate/compute split | `_assert_allowed_operation()` in `sthala.py` |
-| All failure modes deny | Every except/None path in `evaluate()` returns `allowed=False` |
-
----
-
-## Known Gaps
-
-- `_used_nonces` is in-process memory — does not survive restarts or scale across processes. Redis/DB-backed nonce store needed for production.
-- Log-before-execute not yet implemented — execution can succeed before log write.
-- Telegram HITL channel authentication not yet implemented — CLI HITL is for demo only.
-- NATS registration in node-wizard is a stub.
-
----
-
-## Test Coverage
-
-`tests/test_boundary.py` — 8 passing deterministic tests covering:
-- Absence of permission is denial (canonical test)
-- Critical action denied without HITL
-- Critical action denied on HITL rejection
-- Critical action allowed on HITL approval with token
-- Non-critical auto-allowed in LOW-risk state
-- Non-critical escalated in HIGH-risk state
-- Token replay denied
-- Token invalid on state change (TOCTOU)
+1. `test_absence_of_permission_is_denial`
+2. `test_critical_action_denied_without_hitl`
+3. `test_critical_action_denied_on_hitl_rejection`
+4. `test_critical_action_allowed_on_hitl_approval`
+5. `test_non_critical_action_auto_allowed_in_low_risk_state`
+6. `test_non_critical_action_escalated_in_high_risk_state`
+7. `test_token_replay_denied`
+8. `test_token_invalid_on_state_change`

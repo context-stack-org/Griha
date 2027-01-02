@@ -1,111 +1,45 @@
 # Griha
 
-Current status: Home Assistant proof of concept, with no tagged release. Official home: https://github.com/context-stack-org. Latest versions of all parts: https://context-stack.org/llms.txt
+Griha is a proof-of-concept Home Assistant governance demo in Python. Its eight boundary tests cover the action allow-list, risk escalation and single-use approval tokens. A separate NATS coordinator is present without automated tests.
 
-**A governed Home Assistant proof-of-concept that won't accidentally unlock your front door.**
+Status: **Preview**. It shows the intent and is not ready to control a real home.
 
-Most AI-assisted smart home setups hand an LLM direct access to your devices and hope for the best. Griha doesn't. The LLM extracts intent. Deterministic Python verifies policy and state. Adapters execute approved actions. Always.
+License: Apache 2.0. Home: https://github.com/context-stack-org/Griha. Versions: https://context-stack.org/llms.txt.
 
-No hallucination reaches a physical actuator. Ever.
+ContextOps and ContextBoundary are the specification layer. contextboundary-gw, Sthala and Griha are reference implementations that apply it. Composition: [COMPOSITION.md](https://github.com/context-stack-org/context-stack/blob/main/COMPOSITION.md).
 
-## The Problem
+## The intent
 
-Modern AI systems let interpretation, decision-making, and execution share one trust boundary. That lets probabilistic systems directly own deterministic consequences — the root cause of prompt injection, unsafe automation, context contamination, and authority confusion.
+A home is where a wrong guess has a body: a door opens, a heater runs, an alarm goes silent. Griha shows how an AI can help in a home without holding the keys.
 
-This project is part of the context-stack, which separates interpretation from authority: intelligence proposes, governance validates, execution authorizes. Intelligence can suggest anything. Authority stays deterministic.
+In the mock demo, a model proposes an action. Python checks the action and home state, and asks for terminal approval on critical actions. *Griha* (गृह) means home.
 
-Full doctrine: https://github.com/context-stack-org/context-stack
+## What exists in code today
 
----
+| Component | Path | Status |
+|---|---|---|
+| Boundary gate | `framework/context_boundary.py` | Closed `ACTION_REGISTRY`, state escalation, HMAC tokens (60s TTL), in-memory nonces |
+| Tests | `tests/test_boundary.py` | 8 pytest tests (CI) covering `context_boundary.py` only |
+| Home state | `framework/context_ops.py` | Reads `config/home_state.yaml`; computes `state_hash()` and `risk_level()` |
+| Local LLM wrapper | `framework/sthala.py` | Allows only `ollama/` models (default `ollama/phi3`) and `extract`/`narrate` |
+| Tracer bullet | `scripts/tracer_bullet.py` | CLI approval and mock execution for critical actions. The low-risk auto-allow path fails at the mock execution step. |
+| Coordinator | `coordinator/main.py`, `coordinator/egress.py` | Separate NATS routing prototype. High-risk actions are refused without an approval callback. |
+| REST adapter | `adapters/rest.py` | `GET /health`, `POST /intent`, stub `GET /status`; optional `X-API-Key` |
+| Home Manager | `agents/home_manager/` | Home Assistant client and entity check; no tests |
+| Node wizard | `node-wizard/wizard.py` | Provisioning prototype with hardware scan, local manifest and a WireGuard setup attempt. NATS registration is deferred. |
+| Provenance | `core/provenance.py` | Plain string tag (unknown sources default to `trusted`) |
 
-## Why This Exists
+## Planned (not in code or tests)
 
-Every AI-assisted Home Assistant setup has the same core failure mode when left ungoverned: the LLM can call the API directly. That means a misread prompt, a bad day for your model, or a crafted sensor payload can turn on your heater, unlock your door, or trigger your alarm.
+- Telegram HITL approvals and authenticated requestor identity.
+- mTLS node auth and multi-node Raspberry Pi setup.
+- Log-before-execute hash-chained audit log and persistent nonce store.
+- Voice / Alexa adapters.
+- Single gate unifying `context_boundary.py` and `coordinator/egress.py`.
+- Tests for coordinator, REST, Home Manager, wizard, and provenance.
 
-Griha separates the two jobs that should never be merged:
+## Docs
 
-- **LLM** — understands what you want
-- **Python** — decides if it's safe to do it
-
----
-
-## How It Works
-
-```
-You say something
-      ↓
-LLM extracts structured intent (what, where, trust level)
-      ↓
-Python verifies against real device state (not what the LLM thinks the state is)
-      ↓
-Egress gate checks risk level
-      ↓
-      ├── Low risk   → executes automatically
-      ├── Medium risk → notifies you, 30s to cancel
-      └── High risk  → waits for explicit approval
-      ↓
-Home Assistant executes
-```
-
-Locks and alarms are hardcoded as human-approval only. No prompt can override that.
-
----
-
-## Architecture
-
-Griha runs as a swarm of specialised Raspberry Pi nodes — each Pi owns one domain.
-
-```
-[ Telegram / REST ]        Interface adapters
-        ↓
-[ Coordinator (NATS) ]     Routing · Egress gate · Node registry
-        ↓
-[ Agent Nodes ]            One Pi per domain (home, planner, security...)
-        ↓
-[ Home Assistant ]         Sole IoT bridge — single integration surface
-        ↓
-[ Your Devices ]           WiFi / Zigbee / Z-Wave / Matter
-```
-
-**Network:** WireGuard overlay on wired Ethernet. Wireless reserved for IoT devices only. Nodes authenticate with mTLS.
-
----
-
-## What's Built (v0.1.0)
-
-- Intent schema with data provenance — every object in the pipeline is tagged with its origin and trust level
-- Base agent pipeline — Extract → Verify → Execute → Narrate
-- NATS coordinator with graduated egress gate
-- Node onboarding wizard — scans hardware, assigns roles, provisions WireGuard
-- Home Manager agent — Home Assistant bridge with illusion-proof entity verification
-- Pluggable adapter contract — add Alexa, voice, or any interface without touching core
-
----
-
-## Hardware
-
-Designed for **Raspberry Pi 5 (8GB)**. Each node runs one agent recipe.
-
-Recommended inference: BitNet B1.58 2B or Qwen 2.5 3B via Ollama.
-
-Single-node mode (coordinator + agent on one Pi) works for getting started.
-
----
-
-## Status
-
-Proof of concept. The current repo demonstrates the foundation: pipeline, egress gate, node wizard, Home Assistant bridge, and blast-radius-aware approval flow.
-
----
-
-## Stack
-
-Python · NATS · LiteLLM · Pydantic · FastAPI · Home Assistant · WireGuard · Docker
-
----
-
-## Part of the Stack
-
-ContextOps and ContextBoundary are the specification layer. contextboundary-gw, Sthala and Griha are reference implementations that apply it. The composition is defined once, in [COMPOSITION.md](https://github.com/context-stack-org/context-stack/blob/main/COMPOSITION.md).
-
-Griha is a reference implementation: a worked example that applies ContextOps and ContextBoundary, and Sthala's narrate/compute constraint. It demonstrates deterministic boundaries in a concrete home workflow; canonical stack doctrine lives in the Context Stack repos.
+- `docs/architecture.md` — Two code paths and file map.
+- `docs/THREAT-MODEL.md` — Threat classes vs code and tests.
+- `docs/CASE-STUDY.md` — Dog walker scenario walkthrough.
