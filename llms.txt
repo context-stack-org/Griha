@@ -2,7 +2,7 @@
 
 > Policy-bounded AI execution system for home and edge environments. A reference implementation: a worked example that applies ContextOps and ContextBoundary, and Sthala's narrate/compute constraint.
 
-Griha demonstrates the Context Stack doctrine in a working system: probabilistic intelligence operates inside deterministic governance boundaries. LLMs interpret intent only — deterministic code owns all device execution.
+Griha is a Python preview. The CLI demo checks proposed actions and approval tokens before mock execution, and uses a model for extraction and narration. Eight boundary tests cover the standalone gate. The separate NATS coordinator and Home Assistant adapter are untested.
 
 ContextOps and ContextBoundary are the specification layer. contextboundary-gw, Sthala and Griha are reference implementations that apply it.
 
@@ -13,9 +13,9 @@ License: Apache 2.0. Status: Proof of concept.
 ## Core
 
 - [docs/architecture.md](https://github.com/context-stack-org/Griha/blob/main/docs/architecture.md): Architecture, failure narrative, what Griha applies
-- [core/intent.py](https://github.com/context-stack-org/Griha/blob/main/core/intent.py): LLM intent extraction — narrate layer only
-- [coordinator/main.py](https://github.com/context-stack-org/Griha/blob/main/coordinator/main.py): Deterministic validation and routing — compute layer
-- [coordinator/egress.py](https://github.com/context-stack-org/Griha/blob/main/coordinator/egress.py): Egress control — ContextBoundary integration point
+- [scripts/tracer_bullet.py](https://github.com/context-stack-org/Griha/blob/main/scripts/tracer_bullet.py): CLI approval and mock execution demo
+- [framework/context_boundary.py](https://github.com/context-stack-org/Griha/blob/main/framework/context_boundary.py): Boundary module covered by tests
+- [coordinator/egress.py](https://github.com/context-stack-org/Griha/blob/main/coordinator/egress.py): Separate coordinator gate
 
 ## What Griha applies
 

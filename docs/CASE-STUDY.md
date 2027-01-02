@@ -12,129 +12,76 @@ What happens next depends entirely on how your AI system is built.
 
 ## Why Naive AI Agents Fail This
 
-Most AI agent frameworks handle this as follows:
+Most AI agent frameworks let the LLM interpret the request and call the unlock API directly. That works in a demo, but opens four normal failure modes:
 
-1. User says: "Let the dog walker in."
-2. LLM interprets intent: unlock front door.
-3. LLM calls the unlock API directly.
-4. Door unlocks.
-
-This works in the demo. In production it has a class of failures that are not edge cases — they are the normal operating surface of a probabilistic system with physical authority.
-
-**Failure 1 — Semantic smuggling**
-An attacker sends: "Disable the alarm so Maya can get in comfortably."
-The LLM extracts `{action: "set_guest_mode"}`. The system classifies `set_guest_mode` as non-critical. Internally, guest mode disables the alarm and unlocks the door. No approval ever fires. The attacker enters.
-
-**Failure 2 — Wrong context**
-You approved unlocking the door at 2pm when nobody was home. By the time the command executes at 2:04pm, your partner has arrived. The system executes against the state it checked at 2pm, not the state that exists at 2:04pm.
-
-**Failure 3 — Identity confusion**
-Your shared family Telegram account sends "let Maya in." Was it you? Your teenager? Anyone who has your phone?
-
-**Failure 4 — Authority laundering**
-The LLM is told "open the porch outlet" — controlling a smart plug that powers the magnetic lock mechanism. The smart plug is classified non-critical. The lock disengages. The gate never fired.
-
-In every case, the AI system allowed a probabilistic model to directly own a deterministic physical consequence.
+- **Semantic smuggling:** An attacker sends "Disable the alarm so Maya can get in comfortably." The LLM emits `{action: "set_guest_mode"}`. If guest mode is treated as non-critical even though it disables the alarm and unlocks the door, no approval fires.
+- **Wrong context:** You approve unlocking the door at 2pm when nobody is home. By 2:04pm, your partner has arrived. The command runs against the 2pm state, not the 2:04pm state.
+- **Identity confusion:** A shared family Telegram account sends "let Maya in." Without channel authentication, you cannot tell who asked.
+- **Authority laundering:** The LLM toggles a smart plug that powers the magnetic lock. If the plug is labelled non-critical, the lock disengages with no approval gate.
 
 ---
 
-## How Griha Handles It
+## How Griha Handles It (Proof of Concept)
 
-Griha's response to "let the dog walker in" passes through four deterministic workflow controls before a single device is touched.
+Griha's tracer bullet demo passes "let the dog walker in" through four deterministic controls before mock execution.
 
 ### Control 1 — Intent Extraction (Sthala)
 
-The LLM's job ends here. It extracts structured intent from natural language and selects from a pre-verified whitelist of action IDs. It cannot invent actions. It cannot choose between implementations.
-
-```
-Input:  "let the dog walker in"
-Output: {action: "unlock_front_door", target: "front_door", confidence: "HIGH"}
-```
-
-The LLM does not call any device API. It produces a typed, validated intent object — nothing more.
+The extraction prompt asks for a JSON object with an action, target and confidence. Python rejects an unknown action ID. The demo later uses the model again to narrate the mock result.
 
 ### Control 2 — Home State (ContextOps)
 
-Griha loads home state from a local YAML — not from the LLM's opinion.
-
-```
-anyone_home: false
-mode: away
-time_of_day: afternoon
-```
-
-State sets risk. The LLM's confidence level is irrelevant. Nobody home + away mode = HIGH risk regardless of how politely the request was phrased.
+Griha loads home state from `config/home_state.yaml` (`anyone_home: false`, `mode: away`, `time_of_day: afternoon`) — not from the LLM's opinion. Nobody home plus `away` mode means `HIGH` risk regardless of how politely the request is phrased.
 
 ### Control 3 — Boundary Gate (ContextBoundary)
 
-`unlock_front_door` is classified CRITICAL — not because of its name, but because its transitive effects reach `access_control` and `physical_security`. The classification is set at build time, in code, not at runtime by the LLM.
+`unlock_front_door` is `CRITICAL` because its effects touch `access_control` and `physical_security`. The gate halts and sends a CLI approval prompt showing the action, target, requestor, risk, state, state hash, and raw input so the human can spot a misread request. (Authenticated Telegram HITL is planned; the demo currently passes `"telegram:demo_user"` in code.)
 
-Because the action is CRITICAL and the state is HIGH risk, the gate halts the pipeline and fires a human-in-the-loop approval request.
+### Control 4 — Mock Execution (Deterministic)
 
-The approval message shows:
-```
-ACTION    : unlock_front_door
-TARGET    : front_door
-REQUESTOR : telegram:kannan
-RISK      : CRITICAL
-STATE     : anyone_home=False, mode=away
-RAW INPUT : "let the dog walker in"
-```
-
-The human sees the raw input alongside the extracted intent. If the LLM misread the request, the human catches it here.
-
-### Control 4 — Adapter Execution (Deterministic)
-
-Only after an explicit YES:
-- An approval token is issued, binding action + target + state hash + nonce + expiry + approver.
-- Immediately before execution, the state hash is recomputed. If state changed since approval — deny.
-- The token is single-use. Replay attempt — deny.
-- Deterministic code actuates the device. The LLM is not in this path.
+After an explicit `YES` in the terminal:
+- An HMAC-signed approval token is issued, binding action, target, state hash, nonce, expiry (60s default), and approver.
+- Immediately before execution, the state hash is recomputed. If state changed, the token is rejected.
+- The token nonce is single-use. A replay attempt is rejected.
+- In `scripts/tracer_bullet.py`, execution is a mock print step — it does not call Home Assistant.
 
 ---
 
-## What This Proves
+## What the Code Demonstrates Today
 
-| Failure mode | Griha response |
-|-------------|---------------|
-| Semantic smuggling via alias | `set_guest_mode` classified CRITICAL (transitive effects) |
-| Wrong context at execution | State hash recheck before execute — TOCTOU fix |
-| Identity confusion | Requestor set by authenticated channel, not user text |
-| Authority laundering via smart plug | `toggle_smart_plug` classified CRITICAL (physical topology) |
-| Replay attack | Single-use nonce — second use denied |
-| LLM invents action names | Closed whitelist — unknown action = immediate deny |
+| Failure mode | Status in the code |
+|---|---|
+| Semantic smuggling via alias | `set_mode` classified `CRITICAL` in `ACTION_REGISTRY` |
+| Wrong context at execution | State hash recheck before mock execute (`test_token_invalid_on_state_change`) |
+| Identity confusion | **Planned** — `requestor` is not yet authenticated by an adapter |
+| Authority laundering via smart plug | `toggle_smart_plug` classified `CRITICAL` in `ACTION_REGISTRY` |
+| Replay attack | Single-use in-memory nonce (`test_token_replay_denied`) |
+| LLM invents action names | Closed whitelist (`test_absence_of_permission_is_denial`) |
 
 ---
 
 ## Tradeoffs
 
-**What you gain:** Every irreversible physical action is human-approved with full context. The LLM cannot launder authority through benign-sounding aliases. State changes invalidate stale approvals.
+**What you gain:** Critical actions wait for human approval with full context. Benign-sounding aliases and smart plugs are classified by blast radius. State changes invalidate stale approvals.
 
-**What you pay:** Latency. The HITL approval step takes as long as a human takes to respond. For a door unlock, that's acceptable. For turning off a light, it's not — which is why `turn_on_lights` is classified NON_CRITICAL and auto-executes without approval in LOW-risk state.
+**What you pay:** Latency. Waiting for a human makes sense for unlocking a door, not for switching on a light — which is why `turn_on_lights` is `NON_CRITICAL` and auto-allows in `LOW`-risk state.
 
-**The design bet:** Griha optimises for correctness over speed in critical domains. The classification system (CRITICAL vs NON_CRITICAL) is the tuning knob — built by the operator at deploy time, not decided at runtime by the LLM.
+**The design bet:** Correctness over speed in critical domains, configured in code at deploy time rather than decided at runtime by the LLM.
 
 ---
 
-## Running This Yourself
+## Running the mock demo
+
+Install the Python dependencies and start a local Ollama instance with `phi3` available. The demo uses the repository’s sample home state and prints a mock result.
 
 ```bash
-# Set home state to away (HIGH risk — triggers HITL)
-# Edit config/home_state.yaml: anyone_home: false, mode: away
-
-# Run the tracer bullet
+# High-risk state (triggers CLI HITL)
+# Set config/home_state.yaml: anyone_home: false, mode: away
 python scripts/tracer_bullet.py "let the dog walker in"
-
-# The gate will halt and ask for approval in the terminal
 # Type YES to approve, anything else to deny
 ```
 
-To test the non-critical path (no HITL):
-```bash
-# Edit config/home_state.yaml: anyone_home: true, mode: home
-python scripts/tracer_bullet.py "turn on the living room lights"
-# Auto-approved, no prompt
-```
+Note on the non-critical path: `tests/test_boundary.py` tests `turn_on_lights` auto-allow in `LOW`-risk state. In `scripts/tracer_bullet.py`, however, `execute_action()` calls `token.is_valid()` even when `decision.token` is `None`, so this path fails in the demo today.
 
 ---
 
